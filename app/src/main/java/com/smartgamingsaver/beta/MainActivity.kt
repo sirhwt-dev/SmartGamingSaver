@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -82,7 +83,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(TextView(this).apply { text = "SMART GAMING SAVER"; textSize = 23f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD })
-        content.addView(TextView(this).apply { text = "نسخه 0.2 آزمایشی • HyperOS / Android"; textSize = 13f; setTextColor(Color.LTGRAY) })
+        content.addView(TextView(this).apply { text = "نسخه 0.3 آزمایشی • HyperOS / Android"; textSize = 13f; setTextColor(Color.LTGRAY) })
         status = TextView(this).apply { textSize = 14f; setTextColor(Color.rgb(190, 170, 255)); setPadding(0, 20, 0, 14) }
         content.addView(status)
         content.addView(actionButton("۱. اتصال و مجوز Shizuku") { requestShizuku() })
@@ -106,6 +107,11 @@ class MainActivity : Activity() {
             textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, 2, 0, 10)
         })
         content.addView(actionButton("انتخاب برنامه‌های پس‌زمینه") { showBackgroundPicker() })
+        content.addView(actionButton("مدیریت برنامه‌های سیستمی غیرحیاتی") { showOptionalSystemPicker() })
+        content.addView(TextView(this).apply {
+            text = "مدیریت سیستمی فقط چند بسته شناخته‌شده و اختیاری شیائومی را نشان می‌دهد. لانچر، Google Play Services، System UI و سرویس‌های اصلی قابل انتخاب نیستند. توقف بسته‌های سیستمی ممکن است روی قابلیت‌های جانبی اثر بگذارد؛ با مسئولیت خودت انتخاب کن."
+            textSize = 12f; setTextColor(Color.rgb(255, 205, 130)); setPadding(0, 4, 0, 8)
+        })
         content.addView(TextView(this).apply { text = "حالت بازی"; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(0, 22, 0, 6) })
         content.addView(actionButton("فعال‌سازی حالت گیمینگ و اجرای بازی") { startGamingMode() })
         content.addView(actionButton("خاموش‌کردن حالت گیمینگ و بازیابی تنظیمات") { deactivateGamingMode() })
@@ -163,6 +169,59 @@ class MainActivity : Activity() {
                 prefs.edit().putStringSet("background_packages", selected).apply()
                 log("${selected.size} برنامه برای توقف هنگام شروع بازی انتخاب شد.")
             }.setNegativeButton("انصراف", null).show()
+    }
+
+    /** A deliberately small allowlist: optional Xiaomi analytics/ads/feedback components only. */
+    private val optionalSystemPackages = setOf(
+        "com.miui.analytics",
+        "com.miui.msa.global",
+        "com.miui.systemAdSolution",
+        "com.miui.bugreport"
+    )
+
+    private fun showOptionalSystemPicker() {
+        val pm = packageManager
+        val installed = optionalSystemPackages.mapNotNull { pkg ->
+            try {
+                val info = pm.getApplicationInfo(pkg, 0)
+                AppEntry(pkg, pm.getApplicationLabel(info).toString(), pm.getApplicationIcon(info))
+            } catch (_: Exception) { null }
+        }.sortedBy { it.label.lowercase() }
+        if (installed.isEmpty()) {
+            toast("هیچ‌کدام از بسته‌های اختیاریِ پشتیبانی‌شده روی این گوشی پیدا نشدند.")
+            return
+        }
+        val selected = prefs.getStringSet("background_packages", emptySet())?.toMutableSet() ?: mutableSetOf()
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20, 8, 20, 8) }
+        installed.forEach { app ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(4, 8, 4, 8) }
+            row.addView(ImageView(this).apply { setImageDrawable(app.icon); layoutParams = LinearLayout.LayoutParams(42, 42) })
+            val check = CheckBox(this).apply {
+                text = "${app.label}\n${app.packageName}"
+                setTextColor(Color.WHITE); textSize = 13f; isChecked = app.packageName in selected
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selected.add(app.packageName) else selected.remove(app.packageName)
+                }
+            }
+            row.addView(check, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            list.addView(row)
+        }
+        val scroll = ScrollView(this).apply { addView(list) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("بسته‌های سیستمی اختیاری")
+            .setMessage("فقط موارد فهرست‌شده قابل انتخاب‌اند. لانچر، سرویس‌های گوگل و اجزای حیاتی اندروید عمداً در این فهرست نیستند. توقف ممکن است بعضی قابلیت‌های جانبی را موقتاً غیرفعال کند.")
+            .setView(scroll)
+            .setPositiveButton("ذخیره انتخاب‌ها", null)
+            .setNegativeButton("انصراف", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                prefs.edit().putStringSet("background_packages", selected).apply()
+                log("انتخاب‌ها ذخیره شد؛ ${selected.size} برنامه/بسته برای توقف هنگام شروع بازی انتخاب شده است.")
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     private fun renderSelectedGame() {
@@ -225,7 +284,7 @@ class MainActivity : Activity() {
                 saveOriginalRefreshIfNeeded()
                 val refreshResult = shell("settings put system peak_refresh_rate 120.0; settings put system min_refresh_rate 120.0; settings put system user_refresh_rate 120")
                 val chosen = prefs.getStringSet("background_packages", emptySet())?.toList().orEmpty()
-                val safe = chosen.filter { it != packageName && it != gamePkg && it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && !isProtectedPackage(it) }
+                val safe = chosen.filter { it != packageName && it != gamePkg && it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && isAllowedToStop(it) }
                 val stopped = safe.map { pkg ->
                     try { shell("am force-stop --user 0 '${pkg.replace("'", "")}'"); pkg }
                     catch (_: Exception) { "$pkg (ناموفق)" }
@@ -264,6 +323,11 @@ class MainActivity : Activity() {
                 runOnUiThread { log("حالت گیمینگ خاموش شد و تنظیمات نرخ نوسازی قبلی بازیابی شد.\n$result\n\nبرنامه‌های متوقف‌شده به‌صورت خودکار باز نمی‌شوند؛ در صورت نیاز دستی اجراشان کن.") }
             } catch (e: Exception) { runOnUiThread { log("بازیابی ناموفق: ${e.message}") } }
         }.start()
+    }
+
+    private fun isAllowedToStop(pkg: String): Boolean {
+        // Only explicitly allowlisted optional system packages may bypass the broad system guard.
+        return pkg in optionalSystemPackages || !isProtectedPackage(pkg)
     }
 
     private fun isProtectedPackage(pkg: String): Boolean {
