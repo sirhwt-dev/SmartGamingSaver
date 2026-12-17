@@ -1,7 +1,10 @@
 package com.smartgamingsaver.beta
 
 import android.app.Activity
+import android.content.ComponentName
+import android.content.ServiceConnection
 import android.os.Bundle
+import android.os.IBinder
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
@@ -13,6 +16,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.widget.Toast
 import rikka.shizuku.Shizuku
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -20,6 +25,32 @@ class MainActivity : Activity() {
     private lateinit var packagesInput: EditText
     private val prefs by lazy { getSharedPreferences("gaming_saver", MODE_PRIVATE) }
     private val requestCode = 4102
+    @Volatile private var commandService: ICommandService? = null
+    @Volatile private var serviceReady = CountDownLatch(1)
+    @Volatile private var serviceBound = false
+
+    private val userServiceArgs by lazy {
+        Shizuku.UserServiceArgs(ComponentName(packageName, ShellUserService::class.java.name))
+            .daemon(false)
+            .processNameSuffix("command")
+            .debuggable(false)
+            .version(1)
+    }
+
+    private val userServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            commandService = ICommandService.Stub.asInterface(binder)
+            serviceReady.countDown()
+            runOnUiThread { log("سرویس دستوری Shizuku متصل شد.") }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            commandService = null
+            serviceBound = false
+            serviceReady = CountDownLatch(1)
+            runOnUiThread { updateStatus() }
+        }
+    }
 
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { code, grantResult ->
         if (code == requestCode) {
@@ -37,6 +68,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
+        if (serviceBound) {
+            try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Exception) {}
+            serviceBound = false
+        }
         super.onDestroy()
     }
 
@@ -122,15 +157,28 @@ class MainActivity : Activity() {
         val running = try { Shizuku.pingBinder() } catch (_: Exception) { false }
         val granted = try { Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
         if (!running || !granted) { toast("ابتدا Shizuku را اجرا و مجوز آن را فعال کن"); updateStatus(); return false }
+        if (!serviceBound && commandService == null) {
+            try {
+                serviceReady = CountDownLatch(1)
+                Shizuku.bindUserService(userServiceArgs, userServiceConnection)
+                serviceBound = true
+            } catch (e: Exception) {
+                toast("اتصال سرویس Shizuku ناموفق بود: ${e.message}")
+                return false
+            }
+        }
         return true
     }
 
     private fun shell(command: String): String {
-        val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
-        val stdout = process.inputStream.bufferedReader().readText()
-        val stderr = process.errorStream.bufferedReader().readText()
-        val code = process.waitFor()
-        return "exit=$code\n${stdout.trim()}\n${stderr.trim()}".trim()
+        var service = commandService
+        if (service == null) {
+            if (!serviceReady.await(10, TimeUnit.SECONDS)) {
+                throw IllegalStateException("سرویس Shizuku در زمان مقرر متصل نشد؛ دوباره تلاش کن.")
+            }
+            service = commandService
+        }
+        return service?.exec(command) ?: throw IllegalStateException("سرویس Shizuku در دسترس نیست.")
     }
 
     private fun setRefresh120() {

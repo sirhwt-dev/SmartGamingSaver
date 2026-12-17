@@ -7,6 +7,10 @@ android {
     namespace = "com.smartgamingsaver.beta"
     compileSdk = 35
 
+    buildFeatures {
+        aidl = true
+    }
+
     defaultConfig {
         applicationId = "com.smartgamingsaver.beta"
         minSdk = 26
