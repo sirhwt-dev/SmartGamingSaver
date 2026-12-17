@@ -1,19 +1,24 @@
 package com.smartgamingsaver.beta
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
+import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ApplicationInfo
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.os.IBinder
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.graphics.Color
-import android.graphics.Typeface
 import android.widget.Toast
 import rikka.shizuku.Shizuku
 import java.util.concurrent.CountDownLatch
@@ -22,32 +27,30 @@ import java.util.concurrent.TimeUnit
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var output: TextView
-    private lateinit var packagesInput: EditText
+    private lateinit var selectedGameRow: LinearLayout
+    private lateinit var selectedGameIcon: ImageView
+    private lateinit var selectedGameName: TextView
     private val prefs by lazy { getSharedPreferences("gaming_saver", MODE_PRIVATE) }
     private val requestCode = 4102
     @Volatile private var commandService: ICommandService? = null
     @Volatile private var serviceReady = CountDownLatch(1)
     @Volatile private var serviceBound = false
 
+    private data class AppEntry(val packageName: String, val label: String, val icon: Drawable)
+
     private val userServiceArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(packageName, ShellUserService::class.java.name))
-            .daemon(false)
-            .processNameSuffix("command")
-            .debuggable(false)
-            .version(1)
+            .daemon(false).processNameSuffix("command").debuggable(false).version(1)
     }
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             commandService = ICommandService.Stub.asInterface(binder)
             serviceReady.countDown()
-            runOnUiThread { log("سرویس دستوری Shizuku متصل شد.") }
+            runOnUiThread { log("سرویس Shizuku متصل شد.") }
         }
-
         override fun onServiceDisconnected(name: ComponentName?) {
-            commandService = null
-            serviceBound = false
-            serviceReady = CountDownLatch(1)
+            commandService = null; serviceBound = false; serviceReady = CountDownLatch(1)
             runOnUiThread { updateStatus() }
         }
     }
@@ -63,86 +66,124 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Shizuku.addRequestPermissionResultListener(permissionListener)
         buildUi()
+        renderSelectedGame()
         updateStatus()
     }
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
-        if (serviceBound) {
-            try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Exception) {}
-            serviceBound = false
-        }
+        if (serviceBound) try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Exception) {}
+        serviceBound = false
         super.onDestroy()
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(22, 28, 22, 22)
-            setBackgroundColor(Color.rgb(9, 9, 15))
-        }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 26, 22, 22); setBackgroundColor(Color.rgb(9, 9, 15)) }
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val title = TextView(this).apply {
-            text = "SMART GAMING SAVER"
-            textSize = 23f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
-        }
-        val subtitle = TextView(this).apply {
-            text = "نسخه آزمایشی 0.1 • HyperOS / Android"
-            textSize = 13f; setTextColor(Color.LTGRAY)
-        }
-        status = TextView(this).apply {
-            textSize = 15f; setTextColor(Color.rgb(190, 170, 255)); setPadding(0, 24, 0, 18)
-        }
-        content.addView(title)
-        content.addView(subtitle)
+        content.addView(TextView(this).apply { text = "SMART GAMING SAVER"; textSize = 23f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD })
+        content.addView(TextView(this).apply { text = "نسخه 0.2 آزمایشی • HyperOS / Android"; textSize = 13f; setTextColor(Color.LTGRAY) })
+        status = TextView(this).apply { textSize = 14f; setTextColor(Color.rgb(190, 170, 255)); setPadding(0, 20, 0, 14) }
         content.addView(status)
-        content.addView(actionButton("درخواست مجوز Shizuku") { requestShizuku() })
-        content.addView(actionButton("اعمال ۱۲۰ هرتز") { setRefresh120() })
-        content.addView(actionButton("بازگردانی نرخ نوسازی قبلی") { restoreRefresh() })
+        content.addView(actionButton("۱. اتصال و مجوز Shizuku") { requestShizuku() })
 
-        val warning = TextView(this).apply {
-            text = "مدیریت برنامه‌های پس‌زمینه (آزمایشی)\nفقط نام بسته برنامه‌های ثالثی را وارد کن که خودت انتخاب کرده‌ای؛ هر نام را در یک خط بنویس. سرویس‌های گوگل، لانچر، System UI و برنامه‌های سیستمی در این نسخه مسدود هستند. توقف اجباری ممکن است اعلان‌ها و همگام‌سازی آن برنامه را تا اجرای دوباره متوقف کند."
-            textSize = 13f; setTextColor(Color.LTGRAY); setPadding(0, 24, 0, 10)
+        content.addView(sectionTitle("انتخاب بازی"))
+        selectedGameRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(12, 12, 12, 12); setBackgroundColor(Color.rgb(31, 31, 43))
         }
-        content.addView(warning)
-        packagesInput = EditText(this).apply {
-            hint = "مثال: com.example.app"
-            setHintTextColor(Color.GRAY); setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(35, 35, 48)); minLines = 3; gravity = Gravity.TOP
-            setPadding(12, 12, 12, 12)
-        }
-        content.addView(packagesInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(actionButton("توقف برنامه‌های انتخاب‌شده") { stopSelectedApps() })
-        output = TextView(this).apply {
-            text = "گزارش عملیات اینجا نمایش داده می‌شود."
-            textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, 20, 0, 20)
-        }
+        selectedGameIcon = ImageView(this).apply { layoutParams = LinearLayout.LayoutParams(54, 54) }
+        selectedGameName = TextView(this).apply { textSize = 16f; setTextColor(Color.WHITE); setPadding(14, 0, 0, 0) }
+        selectedGameRow.addView(selectedGameIcon)
+        selectedGameRow.addView(selectedGameName, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        selectedGameRow.setOnClickListener { showGamePicker() }
+        content.addView(selectedGameRow)
+        content.addView(actionButton("انتخاب بازی از برنامه‌های نصب‌شده") { showGamePicker() })
+
+        content.addView(sectionTitle("سبک‌سازی پس‌زمینه"))
+        content.addView(TextView(this).apply {
+            text = "برنامه‌هایی را که هنگام بازی لازم نداری انتخاب کن. فقط برنامه‌های عادیِ قابل اجرا نمایش داده می‌شوند؛ اجزای اصلی اندروید، لانچر و سرویس‌های گوگل عمداً دست‌کاری نمی‌شوند. توقف اجباری ممکن است اعلان و همگام‌سازی برنامه انتخابی را موقتاً متوقف کند."
+            textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, 2, 0, 10)
+        })
+        content.addView(actionButton("انتخاب برنامه‌های پس‌زمینه") { showBackgroundPicker() })
+        content.addView(TextView(this).apply { text = "حالت بازی"; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(0, 22, 0, 6) })
+        content.addView(actionButton("فعال‌سازی حالت گیمینگ و اجرای بازی") { startGamingMode() })
+        content.addView(actionButton("خاموش‌کردن حالت گیمینگ و بازیابی تنظیمات") { deactivateGamingMode() })
+        output = TextView(this).apply { text = "گزارش عملیات اینجا نمایش داده می‌شود."; textSize = 12f; setTextColor(Color.LTGRAY); setPadding(0, 20, 0, 20) }
         content.addView(output)
-        scroll.addView(content)
-        root.addView(scroll)
-        setContentView(root)
+        scroll.addView(content); root.addView(scroll); setContentView(root)
+    }
+
+    private fun sectionTitle(value: String) = TextView(this).apply {
+        text = value; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(0, 22, 0, 8)
     }
 
     private fun actionButton(label: String, action: () -> Unit): Button = Button(this).apply {
-        text = label
-        setTextColor(Color.WHITE)
-        setBackgroundColor(Color.rgb(92, 55, 160))
-        isAllCaps = false
+        text = label; setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(92, 55, 160)); isAllCaps = false
         setOnClickListener { action() }
-        val p = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        p.setMargins(0, 7, 0, 7)
-        layoutParams = p
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 6, 0, 6) }
+    }
+
+    private fun launchableApps(): List<AppEntry> {
+        val pm = packageManager
+        return pm.getInstalledApplications(0).mapNotNull { info ->
+            val launch = pm.getLaunchIntentForPackage(info.packageName) ?: return@mapNotNull null
+            if (info.packageName == packageName || isProtectedPackage(info.packageName)) return@mapNotNull null
+            val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            // Keep the picker focused on ordinary user-installed apps.
+            if (isSystem) return@mapNotNull null
+            try { AppEntry(info.packageName, pm.getApplicationLabel(info).toString(), pm.getApplicationIcon(info)) }
+            catch (_: Exception) { null }
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    private fun showGamePicker() {
+        val apps = launchableApps()
+        if (apps.isEmpty()) { toast("برنامه قابل اجرایی پیدا نشد."); return }
+        val labels = apps.map { it.label }.toTypedArray()
+        val current = prefs.getString("game_package", null)
+        val checked = apps.indexOfFirst { it.packageName == current }
+        AlertDialog.Builder(this).setTitle("بازی موردنظر را انتخاب کن")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                prefs.edit().putString("game_package", apps[which].packageName).apply()
+                renderSelectedGame(); dialog.dismiss()
+            }.setNegativeButton("انصراف", null).show()
+    }
+
+    private fun showBackgroundPicker() {
+        val apps = launchableApps()
+        if (apps.isEmpty()) { toast("برنامه قابل انتخابی پیدا نشد."); return }
+        val selected = prefs.getStringSet("background_packages", emptySet())?.toMutableSet() ?: mutableSetOf()
+        val labels = apps.map { it.label }.toTypedArray()
+        val checks = BooleanArray(apps.size) { apps[it].packageName in selected }
+        AlertDialog.Builder(this).setTitle("برنامه‌های قابل توقف هنگام بازی")
+            .setMultiChoiceItems(labels, checks) { _, which, isChecked ->
+                if (isChecked) selected.add(apps[which].packageName) else selected.remove(apps[which].packageName)
+            }.setPositiveButton("ذخیره") { _, _ ->
+                prefs.edit().putStringSet("background_packages", selected).apply()
+                log("${selected.size} برنامه برای توقف هنگام شروع بازی انتخاب شد.")
+            }.setNegativeButton("انصراف", null).show()
+    }
+
+    private fun renderSelectedGame() {
+        val pkg = prefs.getString("game_package", null)
+        if (pkg.isNullOrBlank()) {
+            selectedGameIcon.setImageDrawable(null); selectedGameName.text = "هنوز بازی انتخاب نشده است"; return
+        }
+        try {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            selectedGameIcon.setImageDrawable(packageManager.getApplicationIcon(info))
+            selectedGameName.text = "${packageManager.getApplicationLabel(info)}\nبرای تغییر لمس کن"
+        } catch (_: Exception) {
+            selectedGameIcon.setImageDrawable(null); selectedGameName.text = "بازی قبلی پیدا نشد؛ دوباره انتخاب کن"
+        }
     }
 
     private fun requestShizuku() {
         try {
             if (Shizuku.isPreV11()) { toast("نسخه Shizuku قدیمی است؛ آن را به‌روز کن"); return }
-            when {
-                Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED -> toast("مجوز از قبل فعال است")
-                Shizuku.shouldShowRequestPermissionRationale() -> Shizuku.requestPermission(requestCode)
-                else -> Shizuku.requestPermission(requestCode)
-            }
+            if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) Shizuku.requestPermission(requestCode)
+            else toast("مجوز Shizuku از قبل فعال است")
         } catch (e: Exception) { log("خطا در درخواست مجوز: ${e.message}") }
         updateStatus()
     }
@@ -150,7 +191,7 @@ class MainActivity : Activity() {
     private fun updateStatus() {
         val running = try { Shizuku.pingBinder() } catch (_: Exception) { false }
         val granted = try { Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
-        status.text = "Shizuku: ${if (running) "متصل" else "قطع"}  |  مجوز: ${if (granted) "داده شده" else "نداده شده"}"
+        status.text = "Shizuku: ${if (running) "متصل" else "قطع"}  |  مجوز: ${if (granted) "فعال" else "غیرفعال"}"
     }
 
     private fun hasPermission(): Boolean {
@@ -158,14 +199,8 @@ class MainActivity : Activity() {
         val granted = try { Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
         if (!running || !granted) { toast("ابتدا Shizuku را اجرا و مجوز آن را فعال کن"); updateStatus(); return false }
         if (!serviceBound && commandService == null) {
-            try {
-                serviceReady = CountDownLatch(1)
-                Shizuku.bindUserService(userServiceArgs, userServiceConnection)
-                serviceBound = true
-            } catch (e: Exception) {
-                toast("اتصال سرویس Shizuku ناموفق بود: ${e.message}")
-                return false
-            }
+            try { serviceReady = CountDownLatch(1); Shizuku.bindUserService(userServiceArgs, userServiceConnection); serviceBound = true }
+            catch (e: Exception) { toast("اتصال Shizuku ناموفق بود: ${e.message}"); return false }
         }
         return true
     }
@@ -173,29 +208,46 @@ class MainActivity : Activity() {
     private fun shell(command: String): String {
         var service = commandService
         if (service == null) {
-            if (!serviceReady.await(10, TimeUnit.SECONDS)) {
-                throw IllegalStateException("سرویس Shizuku در زمان مقرر متصل نشد؛ دوباره تلاش کن.")
-            }
+            if (!serviceReady.await(12, TimeUnit.SECONDS)) throw IllegalStateException("سرویس Shizuku متصل نشد؛ دوباره تلاش کن.")
             service = commandService
         }
         return service?.exec(command) ?: throw IllegalStateException("سرویس Shizuku در دسترس نیست.")
     }
 
-    private fun setRefresh120() {
+    private fun startGamingMode() {
+        val gamePkg = prefs.getString("game_package", null)
+        if (gamePkg.isNullOrBlank()) { toast("اول بازی را انتخاب کن"); showGamePicker(); return }
+        val launchIntent = packageManager.getLaunchIntentForPackage(gamePkg)
+        if (launchIntent == null) { toast("امکان اجرای این بازی پیدا نشد؛ دوباره انتخابش کن"); return }
         if (!hasPermission()) return
         Thread {
             try {
-                val peak = shell("settings get system peak_refresh_rate").substringAfter("\n", "").trim()
-                val min = shell("settings get system min_refresh_rate").substringAfter("\n", "").trim()
-                val user = shell("settings get system user_refresh_rate").substringAfter("\n", "").trim()
-                prefs.edit().putString("peak", peak).putString("min", min).putString("user", user).apply()
-                val result = shell("settings put system peak_refresh_rate 120.0; settings put system min_refresh_rate 120.0; settings put system user_refresh_rate 120")
-                runOnUiThread { log("درخواست ۱۲۰ هرتز ارسال شد.\n$result\n\nاگر HyperOS حالت ذخیره فوق‌العاده انرژی را تحمیل کند، ممکن است این تنظیم را نادیده بگیرد. نرخ واقعی را از تنظیمات نمایشگر و شمارنده FPS بازی بررسی کن.") }
-            } catch (e: Exception) { runOnUiThread { log("خطا: ${e.message}") } }
+                saveOriginalRefreshIfNeeded()
+                val refreshResult = shell("settings put system peak_refresh_rate 120.0; settings put system min_refresh_rate 120.0; settings put system user_refresh_rate 120")
+                val chosen = prefs.getStringSet("background_packages", emptySet())?.toList().orEmpty()
+                val safe = chosen.filter { it != packageName && it != gamePkg && it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) && !isProtectedPackage(it) }
+                val stopped = safe.map { pkg ->
+                    try { shell("am force-stop --user 0 '${pkg.replace("'", "")}'"); pkg }
+                    catch (_: Exception) { "$pkg (ناموفق)" }
+                }
+                prefs.edit().putBoolean("gaming_mode_active", true).apply()
+                runOnUiThread {
+                    log("حالت گیمینگ اعمال شد.\nدرخواست نرخ نوسازی ۱۲۰ هرتز ارسال شد.\nبرنامه‌های متوقف‌شده: ${stopped.size}\n$refreshResult\n\nتوجه: HyperOS ممکن است نرخ واقعی را محدود کند؛ ۱۲۰ هرتز/فریم تضمین‌شده نیست.")
+                    try { startActivity(launchIntent) } catch (e: Exception) { log("حالت اعمال شد اما اجرای بازی ناموفق بود: ${e.message}") }
+                }
+            } catch (e: Exception) { runOnUiThread { log("فعال‌سازی ناموفق: ${e.message}") } }
         }.start()
     }
 
-    private fun restoreRefresh() {
+    private fun saveOriginalRefreshIfNeeded() {
+        if (prefs.getBoolean("refresh_saved", false)) return
+        val peak = shell("settings get system peak_refresh_rate").trim()
+        val min = shell("settings get system min_refresh_rate").trim()
+        val user = shell("settings get system user_refresh_rate").trim()
+        prefs.edit().putString("peak", peak).putString("min", min).putString("user", user).putBoolean("refresh_saved", true).apply()
+    }
+
+    private fun deactivateGamingMode() {
         if (!hasPermission()) return
         Thread {
             try {
@@ -207,31 +259,21 @@ class MainActivity : Activity() {
                     min?.takeIf { it.isNotBlank() && it != "null" }?.let { "settings put system min_refresh_rate '${safeValue(it)}'" },
                     user?.takeIf { it.isNotBlank() && it != "null" }?.let { "settings put system user_refresh_rate '${safeValue(it)}'" }
                 ).filterNotNull().joinToString("; ")
-                val result = if (commands.isBlank()) "مقدار قبلی ذخیره نشده است؛ بازیابی خودکار ممکن نیست." else shell(commands)
-                runOnUiThread { log("بازیابی تنظیمات قبلی:\n$result") }
-            } catch (e: Exception) { runOnUiThread { log("خطا: ${e.message}") } }
+                val result = if (commands.isBlank()) "تنظیم قبلی ذخیره نشده بود؛ بازیابی نرخ نوسازی انجام نشد." else shell(commands)
+                prefs.edit().putBoolean("gaming_mode_active", false).putBoolean("refresh_saved", false).apply()
+                runOnUiThread { log("حالت گیمینگ خاموش شد و تنظیمات نرخ نوسازی قبلی بازیابی شد.\n$result\n\nبرنامه‌های متوقف‌شده به‌صورت خودکار باز نمی‌شوند؛ در صورت نیاز دستی اجراشان کن.") }
+            } catch (e: Exception) { runOnUiThread { log("بازیابی ناموفق: ${e.message}") } }
         }.start()
     }
 
-    private fun safeValue(value: String): String = value.filter { it.isDigit() || it == '.' || it == '-' }
-
-    private fun stopSelectedApps() {
-        if (!hasPermission()) return
-        val packages = packagesInput.text.toString().lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (packages.isEmpty()) { toast("ابتدا نام بسته برنامه را وارد کن"); return }
-        val blocked = packages.filter { pkg ->
-            !pkg.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) ||
-                pkg == "android" || pkg.startsWith("com.android.") || pkg.startsWith("com.google.") ||
-                pkg.startsWith("com.miui.") || pkg.startsWith("com.xiaomi.") || pkg == "com.google.android.gms"
-        }
-        val allowed = packages - blocked.toSet()
-        if (allowed.isEmpty()) { log("هیچ بسته مجازی برای توقف باقی نماند. موارد سیستمی/گوگل مسدود هستند."); return }
-        Thread {
-            val results = allowed.map { pkg -> "$pkg\n${shell("am force-stop --user 0 '$pkg'")}" }
-            runOnUiThread { log("نتیجه توقف برنامه‌های انتخاب‌شده:\n" + results.joinToString("\n\n") + if (blocked.isNotEmpty()) "\n\nردشده‌ها: ${blocked.joinToString()}" else "") }
-        }.start()
+    private fun isProtectedPackage(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p == "android" || p == packageName || p.startsWith("com.android.") || p.startsWith("com.google.") ||
+            p.startsWith("com.miui.") || p.startsWith("com.xiaomi.") || p.startsWith("com.qualcomm.") ||
+            p.startsWith("com.mediatek.") || p == "com.google.android.gms" || p.contains("systemui") || p.contains("launcher")
     }
 
-    private fun log(message: String) { output.text = message }
+    private fun safeValue(value: String) = value.filter { it.isDigit() || it == '.' || it == '-' }
+    private fun log(message: String) { if (::output.isInitialized) output.text = message }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 }
