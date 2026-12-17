@@ -176,7 +176,10 @@ class MainActivity : Activity() {
         "com.miui.analytics",
         "com.miui.msa.global",
         "com.miui.systemAdSolution",
-        "com.miui.bugreport"
+        "com.miui.bugreport",
+        // Explicit opt-in: Google Play services. Force-stop may interrupt push notifications,
+        // location, account sync, Play Integrity and sign-in until Android restarts it.
+        "com.google.android.gms"
     )
 
     private fun showOptionalSystemPicker() {
@@ -209,7 +212,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(list) }
         val dialog = AlertDialog.Builder(this)
             .setTitle("بسته‌های سیستمی اختیاری")
-            .setMessage("فقط موارد فهرست‌شده قابل انتخاب‌اند. لانچر، سرویس‌های گوگل و اجزای حیاتی اندروید عمداً در این فهرست نیستند. توقف ممکن است بعضی قابلیت‌های جانبی را موقتاً غیرفعال کند.")
+            .setMessage("لانچر و اجزای حیاتی اندروید در این فهرست نیستند. Google Play Services با انتخاب جداگانه قابل توقف است؛ توقف آن ممکن است اعلان‌های پوش، مکان‌یابی، همگام‌سازی حساب، ورود به برنامه‌ها و Play Integrity را موقتاً مختل کند. پس از خاموش‌کردن حالت گیمینگ، این سرویس لزوماً خودکار راه‌اندازی نمی‌شود؛ ممکن است راه‌اندازی مجدد گوشی لازم باشد.")
             .setView(scroll)
             .setPositiveButton("ذخیره انتخاب‌ها", null)
             .setNegativeButton("انصراف", null)
@@ -332,7 +335,8 @@ class MainActivity : Activity() {
 
     private fun isProtectedPackage(pkg: String): Boolean {
         val p = pkg.lowercase()
-        return p == "android" || p == packageName || p.startsWith("com.android.") || p.startsWith("com.google.") ||
+        return p == "android" || p == packageName || p.startsWith("com.android.") ||
+            (p.startsWith("com.google.") && p != "com.google.android.gms") ||
             p.startsWith("com.miui.") || p.startsWith("com.xiaomi.") || p.startsWith("com.qualcomm.") ||
             p.startsWith("com.mediatek.") || p == "com.google.android.gms" || p.contains("systemui") || p.contains("launcher")
     }
